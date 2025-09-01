@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Учёт посещаемости</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 20px; transition: background 0.3s, color 0.3s; }
+  h1, h2 { text-align: center; }
+  table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+  th, td { border: 1px solid #ccc; padding: 10px; text-align: center; }
+  th { background: #f4f4f4; }
+  .present { background-color: #c8e6c9; } /* зелёный */
+  .absent { background-color: #ffcdd2; } /* красный */
+  button { padding: 8px 12px; margin: 3px; cursor: pointer; }
+  input, select { padding: 5px; }
+  .controls { text-align: center; margin-top: 20px; }
+  .summary { margin-top: 20px; }
+  .dark { background: #121212; color: #f1f1f1; }
+  .dark th { background: #1e1e1e; }
+  @media (max-width: 600px) {
+    th, td { font-size: 14px; padding: 5px; }
+    button { padding: 6px 8px; margin: 2px; }
+  }
+  canvas { max-width: 100%; margin-top: 20px; }
+</style>
+</head>
+<body>
+
+<h1>Учёт посещаемости группы</h1>
+
+<div class="controls">
+  <input type="text" id="searchStudent" placeholder="Поиск студента" oninput="renderTable()">
+  <input type="text" id="newStudent" placeholder="Имя студента">
+  <button onclick="addStudent()">Добавить студента</button>
+  <button onclick="resetDay()">Обнулить день</button>
+  <button onclick="saveDay()">Зафиксировать день</button>
+  <button onclick="clearHistory()">Очистить историю</button>
+  <button onclick="toggleTheme()">Тёмная тема</button>
+</div>
+
+<table id="studentsTable">
+  <thead>
+    <tr>
+      <th>№</th>
+      <th>Имя</th>
+      <th>Пришёл</th>
+      <th>Причина пропуска</th>
+      <th>Удалить</th>
+    </tr>
+  </thead>
+  <tbody></tbody>
+</table>
+
+<div class="summary" id="summary"></div>
+
+<h2>График посещаемости</h2>
+<canvas id="attendanceChart"></canvas>
+
+<h2>История посещаемости</h2>
+<div id="history"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+let students = JSON.parse(localStorage.getItem('students')) || [];
+let history = JSON.parse(localStorage.getItem('attendanceHistory')) || [];
+let darkMode = false;
+
+// Рендер таблицы студентов
+function renderTable() {
+  const tbody = document.querySelector('#studentsTable tbody');
+  const search = document.getElementById('searchStudent').value.toLowerCase();
+  tbody.innerHTML = '';
+  students.forEach((student, index) => {
+    if(!student.name.toLowerCase().includes(search)) return;
+    const tr = document.createElement('tr');
+    const statusClass = student.present ? 'present' : (student.present === false ? 'absent' : '');
+    tr.className = statusClass;
+    tr.innerHTML = `
+      <td>${index + 1}</td>
+      <td>${student.name}</td>
+      <td>
+        <input type="checkbox" ${student.present ? 'checked' : ''} onchange="togglePresent(${index}, this)">
+      </td>
+      <td>
+        <select onchange="setReason(${index}, this.value)">
+          <option value="">-</option>
+          <option value="Болезнь" ${student.reason==='Болезнь'?'selected':''}>Болезнь</option>
+          <option value="Опоздание" ${student.reason==='Опоздание'?'selected':''}>Опоздание</option>
+          <option value="Другое" ${student.reason==='Другое'?'selected':''}>Другое</option>
+        </select>
+      </td>
+      <td><button onclick="deleteStudent(${index})">❌</button></td>
+    `;
+    tbody.appendChild(tr);
+  });
+  renderSummary();
+  renderHistory();
+  renderChart();
+}
+
+// Изменение статуса посещения
+function togglePresent(index, checkbox) {
+  students[index].present = checkbox.checked;
+  if(checkbox.checked) students[index].reason = '';
+  localStorage.setItem('students', JSON.stringify(students));
+  renderTable();
+}
+
+// Установка причины пропуска
+function setReason(index, reason) {
+  students[index].reason = reason;
+  if(reason) students[index].present = false;
+  localStorage.setItem('students', JSON.stringify(students));
+  renderTable();
+}
+
+// Добавление нового студента
+function addStudent() {
+  const nameInput = document.getElementById('newStudent');
+  const name = nameInput.value.trim();
+  if(name) {
+    students.push({name, present: null, reason: '', total: {present:0, absent:0}});
+    nameInput.value = '';
+    localStorage.setItem('students', JSON.stringify(students));
+    renderTable();
+  }
+}
+
+// Удаление студента
+function deleteStudent(index) {
+  if(confirm(`Удалить студента ${students[index].name}?`)) {
+    students.splice(index, 1);
+    localStorage.setItem('students', JSON.stringify(students));
+    renderTable();
+  }
+}
+
+// Обнуление дня
+function resetDay() {
+  students.forEach(s => { s.present = null; s.reason = ''; });
+  renderTable();
+}
+
+// Сохранение дня
+function saveDay() {
+  const date = new Date().toLocaleDateString();
+  const dayData = students.map(s => {
+    if(s.present === true) s.total.present++;
+    if(s.present === false) s.total.absent++;
+    return {name: s.name, present: s.present, reason: s.reason};
+  });
+  history.push({date, data: dayData});
+  localStorage.setItem('attendanceHistory', JSON.stringify(history));
+  localStorage.setItem('students', JSON.stringify(students));
+  alert('День зафиксирован!');
+  renderTable();
+}
+
+// Очистка истории посещаемости
+function clearHistory() {
+  if(confirm('Вы точно хотите удалить всю историю посещаемости? Это действие нельзя отменить.')) {
+    history = [];
+    localStorage.setItem('attendanceHistory', JSON.stringify(history));
+    // Обнуляем статистику студентов
+    students.forEach(s => {
+      s.total.present = 0;
+      s.total.absent = 0;
+    });
+    localStorage.setItem('students', JSON.stringify(students));
+    renderTable();
+    alert('История посещаемости очищена!');
+  }
+}
+
+// Подсчёт и отображение статистики
+function renderSummary() {
+  if(students.length === 0) return;
+  const mostAbsent = students.reduce((a,b) => (b.total.absent > a.total.absent ? b : a));
+  const alwaysPresent = students.filter(s => s.total.absent===0 && s.total.present>0).map(s => s.name).join(', ') || '—';
+  const summaryDiv = document.getElementById('summary');
+  summaryDiv.innerHTML = `
+    <p><b>Чаще всего отсутствует:</b> ${mostAbsent.name} (${mostAbsent.total.absent} раз)</p>
+    <p><b>Всегда приходит:</b> ${alwaysPresent}</p>
+  `;
+}
+
+// Рендер истории посещаемости
+function renderHistory() {
+  const historyDiv = document.getElementById('history');
+  if(history.length === 0) {
+    historyDiv.innerHTML = '<p>История пустая</p>';
+    return;
+  }
+  historyDiv.innerHTML = history.map(day => {
+    const presentCount = day.data.filter(s => s.present).length;
+    const absentCount = day.data.filter(s => s.present===false).length;
+    const details = day.data.map(s => `${s.name}: ${s.present===true?'✔':(s.present===false?'❌':'-')} ${s.reason?`(${s.reason})`:''}`).join(', ');
+    return `<p><b>${day.date}</b> — пришли: ${presentCount}, отсутствовали: ${absentCount}<br>${details}</p>`;
+  }).join('');
+}
+
+// Рендер графика посещаемости
+function renderChart() {
+  const ctx = document.getElementById('attendanceChart').getContext('2d');
+  const labels = students.map(s => s.name);
+  const presentData = students.map(s => s.total.present);
+  const absentData = students.map(s => s.total.absent);
+  if(window.chart) window.chart.destroy();
+  window.chart = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        { label: 'Пришли', data: presentData, backgroundColor: '#4caf50' },
+        { label: 'Отсутствовали', data: absentData, backgroundColor: '#f44336' }
+      ]
+    },
+    options: { responsive: true, scales: { y: { beginAtZero: true } } }
+  });
+}
+
+// Переключение темы
+function toggleTheme() {
+  darkMode = !darkMode;
+  document.body.classList.toggle('dark', darkMode);
+}
+
+renderTable();
+</script>
+
+</body>
+</html>
